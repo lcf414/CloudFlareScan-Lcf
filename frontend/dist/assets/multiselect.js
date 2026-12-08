@@ -1,5 +1,3 @@
-export const maxExportResults = 500;
-
 function recognizedRegionCode(iataCode) {
   const code = (iataCode || '').trim();
   return /^[A-Za-z]{3}$/.test(code) ? code.toUpperCase() : '';
@@ -54,9 +52,9 @@ export function createCheckMenu({ ref, watch, createVNode: h }) {
         }
       }
 
-      function checkRow(key, label, checked, onChange, indeterminate = false) {
+      function checkRow(key, label, checked, onChange) {
         return h('label', { key, class: 'cfs-check-row' }, [
-          h('input', { type: 'checkbox', checked, indeterminate, onChange }),
+          h('input', { type: 'checkbox', checked, onChange }),
           h('span', null, label),
         ]);
       }
@@ -86,7 +84,7 @@ export function createCheckMenu({ ref, watch, createVNode: h }) {
           open.value ? h('div', { class: 'cfs-check-options', role: 'group', 'aria-label': props.label }, [
             checkRow('all', '全选', allChecked, () => {
               emit('update:modelValue', allChecked ? [] : props.options.map(option => option.code));
-            }, selected.size > 0 && !allChecked),
+            }),
             ...props.options.map(({ code, display }) => checkRow(code, display, selected.has(code), event => {
               if (event.target.checked) selected.add(code);
               else selected.delete(code);
@@ -134,25 +132,87 @@ export function createRegionChecklist({ createVNode: h }) {
   };
 }
 
+const exportCountPresets = [100, 200, 500, 1000];
+
 export function createExportDialog({ ref, watch, createVNode: h }, RegionChecklist) {
   return {
-    props: { visible: Boolean, regions: { type: Array, required: true } },
+    props: { visible: Boolean, regions: { type: Array, required: true }, preview: { type: Function, required: true } },
     emits: ['close', 'confirm'],
     setup(props, { emit }) {
       const dialog = ref(null);
       const format = ref('csv');
       const layout = ref('default');
       const selectedRegions = ref([]);
+      const exportCount = ref('');
+      const includeAttribution = ref(false);
+      const previewText = ref('');
+      const previewStatus = ref('');
+      const previewLoading = ref(false);
+      let manualCount = null;
+      let previewRequest = 0;
+
+      function availableCount(regions) {
+        const selected = new Set(regions);
+        return props.regions.reduce((count, region) => count + (selected.has(region.code) ? region.count : 0), 0);
+      }
+
+      function changeRegions(regions) {
+        selectedRegions.value = regions;
+        const available = availableCount(regions);
+        exportCount.value = available ? Math.min(manualCount ?? available, available) : '';
+      }
+
+      function setExportCount(value, available) {
+        exportCount.value = value;
+        const count = Number(value);
+        if (Number.isInteger(count) && count >= 1 && count <= available) {
+          manualCount = count === available ? null : count;
+        }
+      }
+
       watch(() => props.visible, visible => {
         if (visible) {
           format.value = 'csv';
           layout.value = 'default';
-          selectedRegions.value = props.regions.map(region => region.code);
+          includeAttribution.value = false;
+          manualCount = null;
+          changeRegions(props.regions.map(region => region.code));
           dialog.value.showModal();
         } else if (dialog.value.open) {
           dialog.value.close();
         }
       });
+
+      watch([() => props.visible, format, layout, selectedRegions, exportCount, includeAttribution], () => {
+        previewRequest++;
+        previewText.value = '';
+        previewStatus.value = '';
+        previewLoading.value = false;
+      });
+
+      async function loadPreview(count) {
+        const request = ++previewRequest;
+        previewLoading.value = true;
+        previewStatus.value = '';
+        try {
+          const text = await props.preview(format.value, layout.value, selectedRegions.value, count, includeAttribution.value);
+          if (request === previewRequest) previewText.value = text;
+        } catch (error) {
+          if (request === previewRequest) previewStatus.value = `预览失败：${error?.message || String(error)}`;
+        } finally {
+          if (request === previewRequest) previewLoading.value = false;
+        }
+      }
+
+      async function copyPreview() {
+        const request = previewRequest;
+        try {
+          const copied = await window.runtime.ClipboardSetText(previewText.value);
+          if (request === previewRequest) previewStatus.value = copied ? '已复制到剪贴板' : '复制失败，请重试';
+        } catch {
+          if (request === previewRequest) previewStatus.value = '复制失败，请重试';
+        }
+      }
 
       function option(name, value, label, selection) {
         return h('label', { class: 'cfs-export-option' }, [
@@ -162,51 +222,85 @@ export function createExportDialog({ ref, watch, createVNode: h }, RegionCheckli
         ]);
       }
 
-      return () => h('dialog', {
-        ref: dialog, class: 'cfs-export-dialog', 'aria-labelledby': 'cfs-export-title',
-        onCancel: event => { event.preventDefault(); emit('close'); },
-      }, [h('form', {
-        onSubmit: event => {
-          event.preventDefault();
-          if (selectedRegions.value.length) emit('confirm', format.value, layout.value, selectedRegions.value);
-        },
-      }, [
-        h('h2', { id: 'cfs-export-title' }, '导出结果'),
-        h('div', { class: 'cfs-export-row', role: 'group', 'aria-label': '文件格式' }, [
-          h('span', null, '格式'),
-          option('cfs-export-format', 'csv', 'CSV', format),
-          option('cfs-export-format', 'txt', 'TXT', format),
-        ]),
-        h('div', { class: 'cfs-export-row', role: 'group', 'aria-label': '内容样式' }, [
-          h('span', null, '样式'),
-          option('cfs-export-layout', 'default', '默认', layout),
-          option('cfs-export-layout', 'compact', '精简', layout),
-        ]),
-        h('div', { class: 'cfs-export-regions' }, [
-          h('span', null, '地区'),
-          h(RegionChecklist, {
-            label: '导出地区', options: props.regions, modelValue: selectedRegions.value,
-            'onUpdate:modelValue': regions => { selectedRegions.value = regions; },
-          }),
-        ]),
-        h('div', { class: 'cfs-export-actions' }, [
-          h('button', { type: 'button', onClick: () => emit('close') }, '取消'),
-          h('button', { type: 'submit', class: 'cfs-export-submit', disabled: !selectedRegions.value.length }, '导出'),
-        ]),
-      ])]);
+      return () => {
+        const available = availableCount(selectedRegions.value);
+        const count = Number(exportCount.value);
+        const validCount = Number.isInteger(count) && count >= 1 && count <= available;
+        return h('dialog', {
+          ref: dialog, class: 'cfs-export-dialog', 'aria-labelledby': 'cfs-export-title',
+          onCancel: event => { event.preventDefault(); emit('close'); },
+        }, [h('form', {
+          onSubmit: event => {
+            event.preventDefault();
+            if (validCount) emit('confirm', format.value, layout.value, selectedRegions.value, count, includeAttribution.value);
+          },
+        }, [
+          h('h2', { id: 'cfs-export-title' }, '导出结果'),
+          h('div', { class: 'cfs-export-row', role: 'group', 'aria-label': '文件格式' }, [
+            h('span', null, '格式'),
+            option('cfs-export-format', 'csv', 'CSV', format),
+            option('cfs-export-format', 'txt', 'TXT', format),
+          ]),
+          h('div', { class: 'cfs-export-row', role: 'group', 'aria-label': '内容样式' }, [
+            h('span', null, '样式'),
+            option('cfs-export-layout', 'default', '默认', layout),
+            option('cfs-export-layout', 'compact', '精简', layout),
+          ]),
+          h('div', { class: 'cfs-export-regions' }, [
+            h('span', null, '地区'),
+            h(RegionChecklist, {
+              label: '导出地区', options: props.regions, modelValue: selectedRegions.value,
+              'onUpdate:modelValue': changeRegions,
+            }),
+          ]),
+          h('div', { class: 'cfs-export-count' }, [
+            h('label', { for: 'cfs-export-count' }, '导出数量'),
+            h('input', {
+              id: 'cfs-export-count', type: 'number', min: 1, max: available, step: 1, value: exportCount.value,
+              disabled: !available, 'aria-describedby': 'cfs-export-available',
+              onInput: event => setExportCount(event.target.value, available),
+            }),
+            h('div', { class: 'cfs-export-presets', role: 'group', 'aria-label': '导出数量预设' },
+              exportCountPresets.map(preset => h('button', {
+                key: preset, type: 'button', disabled: preset > available, 'aria-pressed': preset === count,
+                onClick: () => setExportCount(preset, available),
+              }, String(preset)))),
+            h('span', { id: 'cfs-export-available', 'aria-live': 'polite' }, `可导出 ${available} 条`),
+          ]),
+          h('label', { class: 'cfs-export-attribution' }, [
+            h('input', { type: 'checkbox', checked: includeAttribution.value,
+              onChange: event => { includeAttribution.value = event.target.checked; } }),
+            h('span', null, '包含机房 / 商家'),
+          ]),
+          previewText.value ? h('div', { class: 'cfs-export-preview' }, [
+            h('label', { for: 'cfs-export-preview-text' }, '导出预览'),
+            h('textarea', { id: 'cfs-export-preview-text', rows: 6, wrap: 'off', readonly: true,
+              value: previewText.value }),
+            h('div', { class: 'cfs-export-actions' }, [
+              h('button', { type: 'button', onClick: copyPreview }, '一键复制'),
+            ]),
+          ]) : null,
+          previewStatus.value ? h('div', { role: 'status' }, previewStatus.value) : null,
+          h('div', { class: 'cfs-export-actions' }, [
+            h('button', { type: 'button', onClick: () => emit('close') }, '取消'),
+            h('button', { type: 'button', disabled: !validCount || previewLoading.value,
+              onClick: () => loadPreview(count) }, previewLoading.value ? '正在生成…' : '预览导出'),
+            h('button', { type: 'submit', class: 'cfs-export-submit', disabled: !validCount }, '导出'),
+          ]),
+        ])]);
+      };
     },
   };
 }
 
 export function createScanActions({ refs, settings, app, on, off, showDialog, appendLog, clearLogs, nextTick }) {
   const {
-    busy, scanResults, speedResults, activeTab, selectedRegions, selectedPorts,
+    busy, scanRunning, scanResults, speedResults, rejectedSpeedResults, speedTestCompleted, activeTab, selectedRegions, selectedPorts,
     regionOptions, speedCount, progressPercent, statusText, speedText, checkingRoute, routeState, routeRefreshing,
     exportVisible, exporting, exportRegionOptions,
   } = refs;
   let task = null;
   let manualRegionalCount = null;
-  const hasRegion = result => Boolean(recognizedRegionCode(result.iataCode));
 
   function regionalSpeedLimit() {
     const regions = new Set(selectedRegions.value);
@@ -230,11 +324,21 @@ export function createScanActions({ refs, settings, app, on, off, showDialog, ap
     speedCount.value = limit ? Math.min(manualRegionalCount ?? limit, limit) : '';
   }
 
+  function updateScanResults(results) {
+    scanResults.value = results;
+    regionOptions.value = buildRegionOptions(results);
+    if (selectedRegions.value.length) {
+      const available = new Set(regionOptions.value.map(option => option.code));
+      changeRegionSelection(selectedRegions.value.filter(code => available.has(code)));
+    }
+  }
+
   function begin(kind, status, counters, handlers) {
     const events = { 'log-message': appendLog, ...handlers };
     const current = { kind, stopping: false, events: Object.keys(events) };
     task = current;
     busy.value = true;
+    scanRunning.value = kind === 'scan';
     progressPercent.value = 0;
     statusText.value = status;
     speedText.value = counters;
@@ -250,6 +354,7 @@ export function createScanActions({ refs, settings, app, on, off, showDialog, ap
     for (const event of current.events) off(event);
     task = null;
     busy.value = false;
+    scanRunning.value = false;
     statusText.value = current.stopping ? '任务已停止' : status;
   }
 
@@ -324,29 +429,46 @@ export function createScanActions({ refs, settings, app, on, off, showDialog, ap
     if (busy.value) return;
     const previousScan = scanResults.value;
     const previousSpeed = speedResults.value;
+    const previousRejected = rejectedSpeedResults.value;
     const previousOptions = regionOptions.value;
+    const previouslyMeasured = speedTestCompleted.value;
     clearLogs();
     speedResults.value = [];
+    rejectedSpeedResults.value = [];
+    speedTestCompleted.value = false;
     scanResults.value = [];
     regionOptions.value = [];
     activeTab.value = 'log';
+    let pendingResults = [];
+    let batchTimer = null;
+    function clearBatch() {
+      clearTimeout(batchTimer);
+      batchTimer = null;
+      pendingResults = [];
+    }
     const current = begin('scan', `IPv${version}扫描中...`, '速度: 0 项/秒', {
+      'scan-result': result => {
+        pendingResults.push(result);
+        if (batchTimer !== null) return;
+        batchTimer = setTimeout(() => {
+          if (task === current) {
+            for (const pending of pendingResults) scanResults.value.push(pending);
+          }
+          clearBatch();
+        }, 80);
+      },
       'scan-progress': (done, total, found, rate) => {
         if (total > 0) progressPercent.value = done / total * 100;
         if (!current.stopping) statusText.value = `扫描中: ${done}/${total} (${found} 项可用)`;
         speedText.value = `速度: ${rate.toFixed(1)} 项/秒`;
       },
       'scan-completed': returned => {
+        clearBatch();
         const results = returned || [];
-        scanResults.value = results;
+        updateScanResults(results);
         const portCounts = new Map(ports.map(port => [port, 0]));
         for (const result of results) {
           portCounts.set(result.port, (portCounts.get(result.port) || 0) + 1);
-        }
-        regionOptions.value = buildRegionOptions(results);
-        if (selectedRegions.value.length) {
-          const available = new Set(regionOptions.value.map(option => option.code));
-          changeRegionSelection(selectedRegions.value.filter(code => available.has(code)));
         }
         appendLog(`可用地址与端口组合共 ${results.length} 项，识别到 ${regionOptions.value.length} 个地区。`);
         for (const [port, count] of portCounts) appendLog(`端口 ${port}：${count} 项`);
@@ -358,9 +480,12 @@ export function createScanActions({ refs, settings, app, on, off, showDialog, ap
       await app().StartMultiPortScan(version, ports, settings.maxWorkers, settings.latencyThreshold,
         settings.v4Sample, settings.v6Sample);
     } catch (error) {
+      clearBatch();
       if (task === current) {
         scanResults.value = previousScan;
         speedResults.value = previousSpeed;
+        rejectedSpeedResults.value = previousRejected;
+        speedTestCompleted.value = previouslyMeasured;
         regionOptions.value = previousOptions;
       }
       fail(current, error);
@@ -384,38 +509,82 @@ export function createScanActions({ refs, settings, app, on, off, showDialog, ap
         return;
       }
     }
-    await runWithRoute(() => app().CheckSpeedTestRoute(regions, count), () => runSpeedTest(regional, regions, count));
+    const minimumSpeed = settings.minimumSpeedMBps;
+    await runWithRoute(() => app().CheckSpeedTestRoute(regions, count), () => runSpeedTest(regional, regions, count, minimumSpeed));
   }
 
-  async function runSpeedTest(regional, regions, count) {
+  async function runSpeedTest(regional, regions, count, minimumSpeed) {
     if (busy.value) return;
     const previousSpeed = speedResults.value;
+    const previousRejected = rejectedSpeedResults.value;
+    const previousTab = activeTab.value;
     speedResults.value = [];
+    rejectedSpeedResults.value = [];
+    activeTab.value = 'speed';
+    let waitTimer = null;
+    function clearWaitTimer() {
+      clearInterval(waitTimer);
+      waitTimer = null;
+    }
     const current = begin('speed', regional ? '地区测速中...' : '完全测速中...', '测速进度: 0/0', {
+      'speed-result': result => {
+        speedResults.value.push(result);
+      },
+      'speed-rejected': result => {
+        rejectedSpeedResults.value.push({ ...result, rejected: true });
+      },
       'speed-progress': (done, total) => {
+        clearWaitTimer();
         if (total > 0) progressPercent.value = done / total * 100;
         if (!current.stopping) statusText.value = `测速中: ${done}/${total}`;
         speedText.value = `测速进度: ${done}/${total}`;
       },
-      'speed-completed': returned => {
+      'speed-rate-limit': retryAt => {
+        clearWaitTimer();
+        function updateCountdown() {
+          if (current.stopping) {
+            clearWaitTimer();
+            return;
+          }
+          const seconds = Math.ceil((retryAt - Date.now()) / 1000);
+          if (seconds <= 0) {
+            statusText.value = '正在续测当前条目…';
+            clearWaitTimer();
+            return;
+          }
+          statusText.value = `HTTP 429 限流，${seconds} 秒后重试一次`;
+        }
+        waitTimer = setInterval(updateCountdown, 1000);
+        updateCountdown();
+      },
+      'speed-completed': (returned, remainingCandidates, rateLimitedCount) => {
+        clearWaitTimer();
         speedResults.value = returned || [];
-        if (speedResults.value.length) activeTab.value = 'speed';
-        appendLog(`测速结果共 ${speedResults.value.length} 项。`);
-        finish(current, '测速完成');
+        speedTestCompleted.value = true;
+        updateScanResults(remainingCandidates || []);
+        activeTab.value = 'speed';
+        const skipped = rateLimitedCount > 0 ? `，限流跳过 ${rateLimitedCount} 项` : '';
+        const summary = `测速完成，合格 ${speedResults.value.length} 项${skipped}`;
+        appendLog(`${summary}。`);
+        finish(current, summary);
       },
     });
     try {
-      if (regional) await app().StartMultiRegionSpeedTest(regions, count);
-      else await app().StartAllScannedSpeedTest();
+      await app().StartFilteredSpeedTest(regions, count, minimumSpeed);
     } catch (error) {
-      if (task === current) speedResults.value = previousSpeed;
+      clearWaitTimer();
+      if (task === current) {
+        speedResults.value = previousSpeed;
+        rejectedSpeedResults.value = previousRejected;
+        activeTab.value = previousTab;
+      }
       fail(current, error);
     }
   }
 
   function openExport() {
     if (busy.value || checkingRoute.value || exporting.value) return;
-    const results = speedResults.value.some(hasRegion) ? speedResults.value : scanResults.value;
+    const results = speedTestCompleted.value ? speedResults.value : scanResults.value;
     exportRegionOptions.value = buildRegionOptions(results);
     if (!exportRegionOptions.value.length) {
       showDialog('没有识别到地区的结果可导出', 'alert');
@@ -424,17 +593,14 @@ export function createScanActions({ refs, settings, app, on, off, showDialog, ap
     exportVisible.value = true;
   }
 
-  async function exportResults(format, layout, regions) {
+  async function exportResults(format, layout, regions, count, includeAttribution) {
     if (!exportVisible.value || exporting.value || !regions.length) return;
     exportVisible.value = false;
     exporting.value = true;
-    const selected = new Set(regions);
-    const selectedCount = exportRegionOptions.value.reduce((sum, option) => sum + (selected.has(option.code) ? option.count : 0), 0);
-    const count = Math.min(selectedCount, maxExportResults);
-    const kind = speedResults.value.some(hasRegion) ? '测速' : '扫描';
+    const kind = speedTestCompleted.value ? '测速' : '扫描';
     try {
       await nextTick();
-      const path = await app().ExportCurrentRegionResults(format, layout, regions);
+      const path = await app().ExportLimitedRegionResultsWithAttribution(format, layout, regions, count, includeAttribution);
       if (path) {
         appendLog(`已导出 ${count} 条${kind}结果：${path}`);
         statusText.value = '结果已导出';

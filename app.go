@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -17,6 +19,8 @@ type App struct {
 	currentSpeedTester *SpeedTester
 	lastScanResults    []ScanResult
 	lastSpeedResults   []SpeedResult
+	speedTestCompleted bool
+	speedRetryAfter    time.Time
 	lastExportMillis   int64
 }
 
@@ -62,6 +66,7 @@ func (a *App) startScan(scanner *Scanner) error {
 	a.currentScanner = scanner
 	a.lastScanResults = nil
 	a.lastSpeedResults = nil
+	a.speedTestCompleted = false
 	a.EmitLog(fmt.Sprintf("开始 IPv%d 扫描，并发 %d，延迟上限 %d ms，V4 采样 %d，V6 采样 %d",
 		scanner.Version, scanner.MaxWorkers, scanner.LatencyThreshold, scanner.V4Sample, scanner.V6Sample))
 	scanner.OnLog = a.EmitLog
@@ -92,7 +97,7 @@ func (a *App) StopScan() {
 }
 
 func (a *App) StartFullSpeedTest(_ int, port int) {
-	if err := a.startSpeedTest(nil, 0, port); err != nil {
+	if err := a.startSpeedTest(nil, 0, port, 0); err != nil {
 		a.EmitLog(err.Error())
 	}
 }
@@ -102,7 +107,7 @@ func (a *App) StartRegionSpeedTest(regionCode string, maxCount, port int) {
 	if regionCode != "" {
 		regions = []string{strings.ToUpper(regionCode)}
 	}
-	if err := a.startSpeedTest(regions, maxCount, port); err != nil {
+	if err := a.startSpeedTest(regions, maxCount, port, 0); err != nil {
 		a.EmitLog(err.Error())
 	}
 }
@@ -113,7 +118,7 @@ func (a *App) StartScannedSpeedTest(_ int) error {
 }
 
 func (a *App) StartAllScannedSpeedTest() error {
-	return a.startSpeedTest(nil, 0, 0)
+	return a.startSpeedTest(nil, 0, 0, 0)
 }
 
 func (a *App) StartMultiRegionSpeedTest(regionCodes []string, maxCount int) error {
@@ -121,7 +126,19 @@ func (a *App) StartMultiRegionSpeedTest(regionCodes []string, maxCount int) erro
 	if len(regions) == 0 {
 		return fmt.Errorf("请至少勾选一个地区")
 	}
-	return a.startSpeedTest(regions, maxCount, 0)
+	return a.startSpeedTest(regions, maxCount, 0, 0)
+}
+
+// 空地区列表表示完全测速。
+func (a *App) StartFilteredSpeedTest(regionCodes []string, maxCount int, minimumSpeedMBps float64) error {
+	if minimumSpeedMBps < 0 || math.IsNaN(minimumSpeedMBps) || math.IsInf(minimumSpeedMBps, 0) {
+		return fmt.Errorf("最低下载速度必须为大于或等于 0 的数字")
+	}
+	regions := normalizedRegions(regionCodes)
+	if len(regionCodes) > 0 && len(regions) == 0 {
+		return fmt.Errorf("请至少勾选一个地区")
+	}
+	return a.startSpeedTest(regions, maxCount, 0, minimumSpeedMBps)
 }
 
 func normalizedRegions(regionCodes []string) []string {
@@ -134,11 +151,14 @@ func normalizedRegions(regionCodes []string) []string {
 	return regions
 }
 
-func (a *App) startSpeedTest(regions []string, maxCount, port int) error {
+func (a *App) startSpeedTest(regions []string, maxCount, port int, minimumSpeedMBps float64) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.currentScanner != nil || a.currentSpeedTester != nil {
 		return fmt.Errorf("请先停止当前任务")
+	}
+	if delay := time.Until(a.speedRetryAfter); delay > 0 {
+		return fmt.Errorf("Cloudflare 测速服务限流（HTTP 429），请等待 %s 后再试", max(time.Second, delay.Round(time.Second)))
 	}
 	if len(a.lastScanResults) == 0 {
 		return fmt.Errorf("没有可用的 IP，请先进行扫描")
@@ -159,18 +179,51 @@ func (a *App) startSpeedTest(regions []string, maxCount, port int) error {
 	}
 
 	tester := newSpeedTester(a.lastScanResults, regions, maxCount, port)
+	tester.minimumSpeedMBps = minimumSpeedMBps
 	a.currentSpeedTester = tester
-	a.lastSpeedResults = nil
+	// 测速结束后删除不合格候选。因限流未取得测速结果的候选留待下次测速。
+	type address struct {
+		ip   string
+		port int
+	}
+	rejected := make(map[address]struct{})
+	rateLimitedCount := 0
+	tester.OnRejected = func(candidate ScanResult, result SpeedResult) {
+		if result.FailureReason == speedRateLimitFailure {
+			rateLimitedCount++
+			result.FailureReason = "HTTP 429 限流，未测得速度"
+		} else {
+			rejected[address{candidate.IP, candidate.Port}] = struct{}{}
+		}
+		runtime.EventsEmit(a.ctx, "speed-rejected", result)
+	}
 	tester.OnLog = a.EmitLog
+	tester.OnResult = func(result SpeedResult) {
+		runtime.EventsEmit(a.ctx, "speed-result", result)
+	}
 	tester.OnProgress = func(current, total int) {
 		runtime.EventsEmit(a.ctx, "speed-progress", current, total)
+	}
+	tester.OnRateLimit = func(delay time.Duration) {
+		retryAt := time.Now().Add(delay)
+		a.mu.Lock()
+		a.speedRetryAfter = retryAt
+		a.mu.Unlock()
+		runtime.EventsEmit(a.ctx, "speed-rate-limit", retryAt.UnixMilli())
 	}
 	tester.OnComplete = func(results []SpeedResult) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.currentSpeedTester = nil
 		a.lastSpeedResults = results
-		runtime.EventsEmit(a.ctx, "speed-completed", results)
+		a.speedTestCompleted = true
+		if len(rejected) > 0 {
+			a.lastScanResults = slices.DeleteFunc(slices.Clone(a.lastScanResults), func(result ScanResult) bool {
+				_, discard := rejected[address{result.IP, result.Port}]
+				return discard
+			})
+		}
+		runtime.EventsEmit(a.ctx, "speed-completed", results, a.lastScanResults, rateLimitedCount)
 	}
 	go tester.Run()
 	return nil

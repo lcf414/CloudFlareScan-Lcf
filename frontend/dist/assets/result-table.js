@@ -1,4 +1,4 @@
-const columns = ['类型', '国家', '地区', 'IP', '端口', '延迟', '测速结果'];
+const columns = ['类型', '国家', '地区', 'IP', '端口', '延迟', '测速结果', '机房 / 商家'];
 const pageSize = 100;
 
 function addressKey(result) {
@@ -13,7 +13,10 @@ export function createResultTable({ ref, watch, computed, createVNode: h }) {
   return {
     props: {
       scanResults: { type: Array, required: true },
+      scanRunning: Boolean,
       speedResults: { type: Array, required: true },
+      rejectedSpeedResults: { type: Array, required: true },
+      showRejected: Boolean,
       regions: { type: Array, required: true },
       selectedRegions: { type: Array, required: true },
       measuredOnly: Boolean,
@@ -26,8 +29,12 @@ export function createResultTable({ ref, watch, computed, createVNode: h }) {
         const regions = new Set(props.selectedRegions.length ? props.selectedRegions : props.regions.map(region => region.code));
         const matchesRegion = result => regions.has(codeFor(result));
         if (props.measuredOnly) {
-          if (props.speedResults[0]?.testType === '完全测速') return props.speedResults;
-          return props.speedResults.filter(matchesRegion);
+          const qualified = props.speedResults[0]?.testType === '完全测速'
+            ? props.speedResults : props.speedResults.filter(matchesRegion);
+          return props.showRejected ? [...qualified, ...props.rejectedSpeedResults] : qualified;
+        }
+        if (props.scanRunning) {
+          return props.scanResults.filter(result => /^[A-Z]{3}$/.test(codeFor(result)));
         }
 
         const speeds = new Map(props.speedResults.map(result => [addressKey(result), result.downloadSpeed]));
@@ -41,13 +48,19 @@ export function createResultTable({ ref, watch, computed, createVNode: h }) {
         if (scroller.value) scroller.value.scrollTop = 0;
       }
 
-      watch(rows, () => showPage(1));
+      // Streaming results are appended to the same arrays, so they keep the current page.
+      watch([
+        () => props.measuredOnly, () => props.scanRunning, () => props.selectedRegions, () => props.regions,
+        () => props.scanResults, () => props.speedResults,
+        () => props.showRejected, () => props.rejectedSpeedResults,
+      ], () => showPage(1));
 
       function renderRow(result, index) {
         const type = result.ip.includes(':') ? 'IPv6' : 'IPv4';
         const region = codeFor(result);
         const latency = Number.isFinite(result.latencyMs) ? `${result.latencyMs.toFixed(2)} ms` : '';
-        const speed = Number.isFinite(result.downloadSpeed) ? `${result.downloadSpeed.toFixed(2)} MB/s` : '';
+        let speed = Number.isFinite(result.downloadSpeed) ? `${result.downloadSpeed.toFixed(2)} MB/s` : '';
+        if (result.rejected) speed = result.downloadSpeed > 0 ? `${speed} · 未达标` : (result.failureReason || '测速失败');
         return h('tr', { key: `${addressKey(result)}|${index}` }, [
           h('td', null, type),
           h('td', null, result.countryCode || ''),
@@ -57,7 +70,9 @@ export function createResultTable({ ref, watch, computed, createVNode: h }) {
           ]),
           h('td', null, String(result.port)),
           h('td', null, latency),
-          h('td', null, speed),
+          h('td', { class: result.rejected ? 'cfs-rejected-speed' : null, title: result.failureReason || null }, speed),
+          h('td', { class: 'cfs-table-attribution', title: result.attribution || null },
+            result.attribution || '机房未识别 / 商家未知'),
         ]);
       }
 

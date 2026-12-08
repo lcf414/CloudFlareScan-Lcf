@@ -29,7 +29,7 @@ func TestSpeedResultLogsOneLine(t *testing.T) {
 	tester := newSpeedTester([]ScanResult{{IP: "2001:db8::1", Port: 8443, IataCode: "SIN"}}, nil, 0, 0)
 	var lines []string
 	tester.OnLog = func(line string) { lines = append(lines, line) }
-	tester.run(func(string, int, int) float64 { return 1.84 })
+	tester.run(func(string, int, int) downloadMeasurement { return downloadMeasurement{speed: 1.84} })
 	want := []string{"将对 1 个地址与端口组合进行测速", fmt.Sprintf("[1/1] [2001:db8::1]:8443 · 1.84 MB/s · 地区 %s", GetChineseName("SIN"))}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("log = %q, want %q", lines, want)

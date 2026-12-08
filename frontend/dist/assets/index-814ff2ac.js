@@ -1,4 +1,4 @@
-import { createCheckMenu, createRegionChecklist, createExportDialog, createScanActions, maxExportResults } from "./multiselect.js";
+import { createCheckMenu, createRegionChecklist, createExportDialog, createScanActions } from "./multiselect.js";
 import { createResultTable } from "./result-table.js";
 (function(){const t=document.createElement("link").relList;if(t&&t.supports&&t.supports("modulepreload"))return;for(const i of document.querySelectorAll('link[rel="modulepreload"]'))n(i);new MutationObserver(i=>{for(const o of i)if(o.type==="childList")for(const r of o.addedNodes)r.tagName==="LINK"&&r.rel==="modulepreload"&&n(r)}).observe(document,{childList:!0,subtree:!0});function s(i){const o={};return i.integrity&&(o.integrity=i.integrity),i.referrerPolicy&&(o.referrerPolicy=i.referrerPolicy),i.crossOrigin==="use-credentials"?o.credentials="include":i.crossOrigin==="anonymous"?o.credentials="omit":o.credentials="same-origin",o}function n(i){if(i.ep)return;i.ep=!0;const o=s(i);fetch(i.href,o)}})();/**
 * @vue/shared v3.5.35
@@ -24,8 +24,30 @@ const RegionChecklist = createRegionChecklist(componentRuntime);
 const ExportDialog = createExportDialog(componentRuntime, RegionChecklist);
 const ResultTable = createResultTable({ ...componentRuntime, computed: ro });
 const routeStatusLabels = { direct: "可优选", tunnel: "请关闭代理", unknown: "状态未知" };
-const Wl=(e,t)=>{const s=e.__vccOpts||e;for(const[n,i]of t)s[n]=i;return s},Bl={name:"App",setup(){const e=ne(!1),t=ne([]),s=ne([]),n=ne([]),i=ne("log"),o=ne(null),r=ne([]),l=ne(""),f=ne([443]),p=[443,2053,2083,2087,2096,8443].map(code => ({ code, display: String(code) })),a=ne(0),h=ne("就绪"),x=ne("速度: 0 IP/秒"),T={maxWorkers:150,latencyThreshold:220,v4Sample:1,v6Sample:100},N=Jt({...T}),E=Jt({...T});try{const A=localStorage.getItem("cf-scanner-settings");A&&Object.assign(N,JSON.parse(A))}catch{}const z=ne(!1),$=()=>{Object.assign(E,N),z.value=!0},H=()=>{z.value=!1},q=()=>{const A=parseInt(E.maxWorkers);if(isNaN(A)||A<10||A>200){L("线程范围：10-200","alert");return}const D=parseInt(E.latencyThreshold);if(isNaN(D)||D<10||D>500){L("延迟上限范围：10-500 ms","alert");return}const j=parseInt(E.v4Sample);if(isNaN(j)||j<1||j>5){L("IPv4采样数范围：1-5","alert");return}const ie=parseInt(E.v6Sample);if(isNaN(ie)||ie<100||ie>300){L("IPv6采样数范围：100-300","alert");return}E.maxWorkers=A,E.latencyThreshold=D,E.v4Sample=j,E.v6Sample=ie,Object.assign(N,E),localStorage.setItem("cf-scanner-settings",JSON.stringify(N)),z.value=!1},I=ne([]),tt=ne(!1),ot=ne(""),gt=ne("alert");let rt=null;const L=(A,D,j=null)=>{ot.value=A,gt.value=D,rt=j,tt.value=!0},W=()=>{tt.value=!1,rt=null},Be=()=>{rt&&rt(),W()},Z=A=>{n.value.push(A),dn(()=>{o.value&&(o.value.scrollTop=o.value.scrollHeight)})},Se=()=>{n.value=[]};
+const githubProjectURL = "https://github.com/lcf414/CloudFlareScan-Lcf";
+function updateMessage(result) {
+  switch (result.status) {
+    case "available": return `发现新版本 V${result.version}`;
+    case "current": return `暂无更新，当前版本 V${result.currentVersion}`;
+    case "no-release": return "未找到公开的正式版本";
+    default: return "暂时无法检查更新，请稍后重试";
+  }
+}
+const Wl=(e,t)=>{const s=e.__vccOpts||e;for(const[n,i]of t)s[n]=i;return s},Bl={name:"App",setup(){const e=ne(!1),t=ne([]),s=ne([]),n=ne([]),i=ne("log"),o=ne(null),r=ne([]),l=ne(""),f=ne([443]),p=[443,2053,2083,2087,2096,8443].map(code => ({ code, display: String(code) })),a=ne(0),h=ne("就绪"),x=ne("速度: 0 IP/秒"),T={maxWorkers:150,latencyThreshold:220,v4Sample:1,v6Sample:100,minimumSpeedMBps:0.1},N=Jt({...T}),E=Jt({...T});try{const A=localStorage.getItem("cf-scanner-settings");A&&Object.assign(N,JSON.parse(A))}catch{}const z=ne(!1),$=()=>{Object.assign(E,N),z.value=!0},H=()=>{z.value=!1},q=()=>{const A=parseInt(E.maxWorkers);if(isNaN(A)||A<10||A>200){L("线程范围：10-200","alert");return}const D=parseInt(E.latencyThreshold);if(isNaN(D)||D<10||D>500){L("延迟上限范围：10-500 ms","alert");return}const j=parseInt(E.v4Sample);if(isNaN(j)||j<1||j>5){L("IPv4采样数范围：1-5","alert");return}const ie=parseInt(E.v6Sample);if(isNaN(ie)||ie<100||ie>300){L("IPv6采样数范围：100-300","alert");return}
+const minimumSpeed = Number(E.minimumSpeedMBps);
+if (E.minimumSpeedMBps === "" || !Number.isFinite(minimumSpeed) || minimumSpeed < 0) {
+  L("最低下载速度必须为大于或等于 0 的数字", "alert");
+  return;
+}
+E.minimumSpeedMBps = minimumSpeed;
+E.maxWorkers=A,E.latencyThreshold=D,E.v4Sample=j,E.v6Sample=ie,Object.assign(N,E),localStorage.setItem("cf-scanner-settings",JSON.stringify(N)),z.value=!1},I=ne([]),tt=ne(!1),ot=ne(""),gt=ne("alert");let rt=null;const L=(A,D,j=null)=>{ot.value=A,gt.value=D,rt=j,tt.value=!0},W=()=>{tt.value=!1,rt=null},Be=()=>{rt&&rt(),W()},Z=A=>{n.value.push(A),dn(()=>{o.value&&(o.value.scrollTop=o.value.scrollHeight)})},Se=()=>{n.value=[]};
 const logsHidden = ne(false);
+const scanRunning = ne(false);
+const updateNotice = ne(null);
+const updateChecking = ne(false);
+const rejectedSpeedResults = ne([]);
+const showRejectedSpeedResults = ne(false);
+const speedTestCompleted = ne(false);
 const checkingRoute = ne(false);
 const routeState = ne("unknown");
 const routeRefreshing = ne(false);
@@ -34,20 +56,38 @@ const exporting = ne(false);
 const exportRegionOptions = ne([]);
 const taskActions = createScanActions({
   refs: {
-    busy: e, scanResults: t, speedResults: s, activeTab: i, selectedRegions: r,
+    busy: e, scanRunning, scanResults: t, speedResults: s, rejectedSpeedResults, speedTestCompleted, activeTab: i, selectedRegions: r,
     selectedPorts: f, regionOptions: I, speedCount: l, progressPercent: a,
     statusText: h, speedText: x, checkingRoute, routeState, routeRefreshing, exportVisible, exporting, exportRegionOptions,
   },
   settings: N, app: () => window.go.main.App, on: je, off: te,
   showDialog: L, appendLog: Z, clearLogs: Se, nextTick: dn,
 });
+async function checkForUpdate(manual = false) {
+  if (updateChecking.value) return;
+  updateChecking.value = true;
+  let result = { status: "unavailable" };
+  try { result = await window.go.main.App.CheckForUpdate() ?? result; }
+  catch {}
+  finally { updateChecking.value = false; }
+  if (manual || result.status === "available") updateNotice.value = result;
+}
 ar(() => {
   void taskActions.refreshRouteStatus();
   window.addEventListener("focus", taskActions.refreshRouteStatus);
+  void checkForUpdate();
 });
 Li(() => window.removeEventListener("focus", taskActions.refreshRouteStatus));
 return {
-  busy: e, scanResults: t, speedResults: s, logs: n, activeTab: i, logContainer: o,
+  updateNotice,
+  updateChecking,
+  checkForUpdate: () => checkForUpdate(true),
+  openProject: event => { event.preventDefault(); window.runtime.BrowserOpenURL(githubProjectURL); },
+  openUpdatePage: () => { if (updateNotice.value?.url) window.runtime.BrowserOpenURL(updateNotice.value.url); },
+  dismissUpdate: () => { updateNotice.value = null; },
+  previewExport: (format, layout, regions, count, includeAttribution) =>
+    window.go.main.App.PreviewLimitedRegionResultsWithAttribution(format, layout, regions, count, includeAttribution),
+  busy: e, scanRunning, scanResults: t, speedResults: s, rejectedSpeedResults, showRejectedSpeedResults, speedTestCompleted, logs: n, activeTab: i, logContainer: o,
   selectedRegions: r, regionOptions: I, speedCount: l, selectedPorts: f, portOptions: p,
   progressPercent: a, statusText: h, speedText: x, settings: N, draftSettings: E,
   settingsVisible: z, openSettings: $, closeSettings: H, saveSettings: q,
@@ -59,6 +99,11 @@ const speedLimit = n.regionalSpeedLimit();
 const logsVisible = n.activeTab === "log" && !n.logsHidden;
 const taskLocked = n.busy || n.checkingRoute;
 return ce(),ae("div",kl,[w("div",ql,[t[30]||(t[30]=w("div",{class:"title"},[w("span",{style:{color:"#b34413"}},"CloudFlare"),w("span",{style:{color:"#111827"}}," Scan")],-1)),
+  w("div", { class: "cfs-project-actions" }, [
+    w("a", { href: githubProjectURL, title: githubProjectURL, onClick: n.openProject }, "GitHub 项目", 8, ["onClick"]),
+    w("button", { type: "button", disabled: n.updateChecking, onClick: n.checkForUpdate },
+      n.updateChecking ? "检查中…" : "检查更新", 9, ["disabled", "onClick"]),
+  ]),
   w("div", { class: "cfs-route-status" }, [
     w("span", { class: "cfs-route-indicator", role: "status", "data-state": n.routeState }, [
       w("span", { class: "cfs-route-dot", "aria-hidden": "true" }),
@@ -69,6 +114,12 @@ return ce(),ae("div",kl,[w("div",ql,[t[30]||(t[30]=w("div",{class:"title"},[w("s
   ]),
   w("button", { class: "settings-icon-btn", onClick: n.openSettings, disabled: taskLocked }, "设置", 8, ["disabled", "onClick"]),
 ]),
+n.updateNotice ? (ce(), ae("div", { key: 2, class: "cfs-update-notice", role: "status" }, [
+  w("span", null, updateMessage(n.updateNotice), 1),
+  n.updateNotice.url ? (ce(), ae("button", { key: 0, type: "button", onClick: n.openUpdatePage }, "查看更新", 8, ["onClick"])) : _t("", true),
+  w("button", { type: "button", class: "cfs-update-dismiss", 'aria-label': "关闭更新提示",
+    onClick: n.dismissUpdate }, "×", 8, ["onClick"]),
+])) : _t("", true),
 w("div", { class: "cfs-toolbar", role: "group", 'aria-label': "扫描和测速" }, [
   w("button", { class: "btn cfs-scan-button", onClick: t[1] || (t[1] = () => n.startScan(4)), disabled: taskLocked },
     "IPv4 扫描", 8, ["disabled"]),
@@ -103,17 +154,36 @@ w("div", { class: "cfs-region-row" }, [
 ]),
 w("div",ac,[w("div",{class:"progress-fill",style:Ss({width:n.progressPercent+"%"})},null,4)]),w("div",dc,[w("span",pc,we(n.statusText),1),w("span",hc,we(n.speedText),1)]),w("div",gc,[w("button",{class:Bt(["tab-btn",{active:n.activeTab==="log"}]),onClick:t[15]||(t[15]=r=>n.activeTab="log")},"扫描日志",2),w("button",{class:Bt(["tab-btn",{active:n.activeTab==="speed"}]),onClick:t[16]||(t[16]=r=>n.activeTab="speed")},"测速结果",2),
   w("button", {
-    class: "tab-btn cfs-export-button", title: `单次最多导出 ${maxExportResults} 条结果`,
-    onClick: n.openExport, disabled: n.busy || n.exporting || (!n.scanResults.length && !n.speedResults.length),
+    class: "tab-btn cfs-export-button",
+    onClick: n.openExport, disabled: taskLocked || n.exporting || !(n.speedTestCompleted ? n.speedResults.length : n.scanResults.length),
   }, "导出结果", 8, ["disabled", "onClick"]),
+  w("button", {
+    class: "tab-btn cfs-show-rejected", type: "button", 'aria-pressed': n.showRejectedSpeedResults,
+    onClick: () => {
+      n.showRejectedSpeedResults = !n.showRejectedSpeedResults;
+      if (n.showRejectedSpeedResults && n.rejectedSpeedResults.length) n.activeTab = "speed";
+    },
+  }, "显示未达标", 8, ["aria-pressed", "onClick"]),
   Ne(w("button", {
     class: "tab-btn cfs-log-toggle", onClick: n.toggleLogs, 'aria-controls': "cfs-scan-log",
     'aria-expanded': logsVisible,
   }, n.logsHidden ? "显示日志" : "隐藏日志", 9, ["aria-expanded", "onClick"]), [[kn, n.activeTab === "log"]]),
 ]),Ne(w("div",mc,[(ce(!0),ae(_e,null,ns(n.logs,(r,l)=>(ce(),ae("div",{key:l,class:"log-line"},we(r),1))),128))],512),[[kn,logsVisible]]),Ne(w("hr", { class: "cfs-results-divider" }, null, 512), [[kn, logsVisible]]),
 ze(ResultTable, {
-  scanResults: n.scanResults, speedResults: n.speedResults, regions: n.regionOptions,
+  scanRunning: n.scanRunning, scanResults: n.scanResults, speedResults: n.speedResults, regions: n.regionOptions,
+  rejectedSpeedResults: n.rejectedSpeedResults, showRejected: n.showRejectedSpeedResults,
   selectedRegions: n.selectedRegions, measuredOnly: n.activeTab === "speed", onCopy: n.copyIP,
 }, null, 16),
-ze(ExportDialog, { visible: n.exportVisible, regions: n.exportRegionOptions, onClose: n.closeExport, onConfirm: n.exportResults }, null, 16),
-n.settingsVisible?(ce(),ae("div",{key:0,class:"settings-overlay",onClick:t[25]||(t[25]=Bs((...r)=>n.closeSettings&&n.closeSettings(...r),["self"]))},[w("div",Cc,[w("div",Tc,[t[33]||(t[33]=w("span",null,"设置",-1)),w("button",{class:"settings-close",onClick:t[17]||(t[17]=(...r)=>n.closeSettings&&n.closeSettings(...r))},"×")]),w("div",Oc,[w("div",Ec,[w("div",Ic,[t[34]||(t[34]=w("span",{class:"settings-label"},"线程",-1)),Ne(w("input",{type:"text","onUpdate:modelValue":t[18]||(t[18]=r=>n.draftSettings.maxWorkers=r),class:"settings-input",disabled:n.busy},null,8,Pc),[[yt,n.draftSettings.maxWorkers,void 0,{number:!0}]])]),w("div",Ac,[t[35]||(t[35]=w("span",{class:"settings-label"},"延迟",-1)),Ne(w("input",{type:"text","onUpdate:modelValue":t[19]||(t[19]=r=>n.draftSettings.latencyThreshold=r),class:"settings-input",disabled:n.busy},null,8,Rc),[[yt,n.draftSettings.latencyThreshold,void 0,{number:!0}]])])]),w("div",Mc,[w("div",Fc,[t[36]||(t[36]=w("span",{class:"settings-label"},"V4采样",-1)),Ne(w("input",{type:"text","onUpdate:modelValue":t[20]||(t[20]=r=>n.draftSettings.v4Sample=r),class:"settings-input",disabled:n.busy},null,8,Nc),[[yt,n.draftSettings.v4Sample,void 0,{number:!0}]])]),w("div",Dc,[t[37]||(t[37]=w("span",{class:"settings-label"},"V6采样",-1)),Ne(w("input",{type:"text","onUpdate:modelValue":t[21]||(t[21]=r=>n.draftSettings.v6Sample=r),class:"settings-input",disabled:n.busy},null,8,jc),[[yt,n.draftSettings.v6Sample,void 0,{number:!0}]])])])]),w("div",Uc,[w("button",{class:"settings-btn settings-btn-cancel",onClick:t[23]||(t[23]=(...r)=>n.closeSettings&&n.closeSettings(...r))},"取消"),w("button",{class:"settings-btn settings-btn-save",onClick:t[24]||(t[24]=(...r)=>n.saveSettings&&n.saveSettings(...r))},"保存")])])])):_t("",!0),n.dialogVisible?(ce(),ae("div",{key:1,class:"dialog-overlay",onClick:t[29]||(t[29]=Bs((...r)=>n.closeDialog&&n.closeDialog(...r),["self"]))},[w("div",Kc,[w("div",Wc,we(n.dialogMessage),1),w("div",Bc,[n.dialogType==="confirm"?(ce(),ae("button",{key:0,class:"dialog-btn dialog-btn-confirm",onClick:t[26]||(t[26]=(...r)=>n.dialogConfirm&&n.dialogConfirm(...r))},"确定")):_t("",!0),n.dialogType==="confirm"?(ce(),ae("button",{key:1,class:"dialog-btn dialog-btn-cancel",onClick:t[27]||(t[27]=(...r)=>n.closeDialog&&n.closeDialog(...r))},"取消")):_t("",!0),n.dialogType==="alert"?(ce(),ae("button",{key:2,class:"dialog-btn dialog-btn-ok",onClick:t[28]||(t[28]=(...r)=>n.closeDialog&&n.closeDialog(...r))},"确定")):_t("",!0)])])])):_t("",!0)])}const qc=Wl(Bl,[["render",kc],["__scopeId","data-v-2ece8dbe"]]);Ml(qc).mount("#app");
+ze(ExportDialog, { visible: n.exportVisible, regions: n.exportRegionOptions, preview: n.previewExport,
+  onClose: n.closeExport, onConfirm: n.exportResults }, null, 16),
+n.settingsVisible?(ce(),ae("div",{key:0,class:"settings-overlay",onClick:t[25]||(t[25]=Bs((...r)=>n.closeSettings&&n.closeSettings(...r),["self"]))},[w("div",Cc,[w("div",Tc,[t[33]||(t[33]=w("span",null,"设置",-1)),w("button",{class:"settings-close",onClick:t[17]||(t[17]=(...r)=>n.closeSettings&&n.closeSettings(...r))},"×")]),w("div",Oc,[w("div",Ec,[w("div",Ic,[t[34]||(t[34]=w("span",{class:"settings-label"},"线程",-1)),Ne(w("input",{type:"text","onUpdate:modelValue":t[18]||(t[18]=r=>n.draftSettings.maxWorkers=r),class:"settings-input",disabled:n.busy},null,8,Pc),[[yt,n.draftSettings.maxWorkers,void 0,{number:!0}]])]),w("div",Ac,[t[35]||(t[35]=w("span",{class:"settings-label"},"延迟",-1)),Ne(w("input",{type:"text","onUpdate:modelValue":t[19]||(t[19]=r=>n.draftSettings.latencyThreshold=r),class:"settings-input",disabled:n.busy},null,8,Rc),[[yt,n.draftSettings.latencyThreshold,void 0,{number:!0}]])])]),w("div",Mc,[w("div",Fc,[t[36]||(t[36]=w("span",{class:"settings-label"},"V4采样",-1)),Ne(w("input",{type:"text","onUpdate:modelValue":t[20]||(t[20]=r=>n.draftSettings.v4Sample=r),class:"settings-input",disabled:n.busy},null,8,Nc),[[yt,n.draftSettings.v4Sample,void 0,{number:!0}]])]),w("div",Dc,[t[37]||(t[37]=w("span",{class:"settings-label"},"V6采样",-1)),Ne(w("input",{type:"text","onUpdate:modelValue":t[21]||(t[21]=r=>n.draftSettings.v6Sample=r),class:"settings-input",disabled:n.busy},null,8,jc),[[yt,n.draftSettings.v6Sample,void 0,{number:!0}]])])]),
+w("section", { class: "cfs-speed-settings", 'aria-labelledby': "cfs-speed-settings-title" }, [
+  w("h3", { id: "cfs-speed-settings-title" }, "测速设置"),
+  w("div", Ic, [
+    w("label", { class: "settings-label", for: "cfs-minimum-speed" }, "最低下载速度（MB/s）"),
+    Ne(w("input", { id: "cfs-minimum-speed", type: "number", min: 0, step: "any", class: "settings-input",
+      disabled: n.busy, 'onUpdate:modelValue': value => { n.draftSettings.minimumSpeedMBps = value; },
+    }, null, 8, ["disabled"]), [[yt, n.draftSettings.minimumSpeedMBps, void 0, { number: true }]]),
+  ]),
+]),
+]),w("div",Uc,[w("button",{class:"settings-btn settings-btn-cancel",onClick:t[23]||(t[23]=(...r)=>n.closeSettings&&n.closeSettings(...r))},"取消"),w("button",{class:"settings-btn settings-btn-save",onClick:t[24]||(t[24]=(...r)=>n.saveSettings&&n.saveSettings(...r))},"保存")])])])):_t("",!0),n.dialogVisible?(ce(),ae("div",{key:1,class:"dialog-overlay",onClick:t[29]||(t[29]=Bs((...r)=>n.closeDialog&&n.closeDialog(...r),["self"]))},[w("div",Kc,[w("div",Wc,we(n.dialogMessage),1),w("div",Bc,[n.dialogType==="confirm"?(ce(),ae("button",{key:0,class:"dialog-btn dialog-btn-confirm",onClick:t[26]||(t[26]=(...r)=>n.dialogConfirm&&n.dialogConfirm(...r))},"确定")):_t("",!0),n.dialogType==="confirm"?(ce(),ae("button",{key:1,class:"dialog-btn dialog-btn-cancel",onClick:t[27]||(t[27]=(...r)=>n.closeDialog&&n.closeDialog(...r))},"取消")):_t("",!0),n.dialogType==="alert"?(ce(),ae("button",{key:2,class:"dialog-btn dialog-btn-ok",onClick:t[28]||(t[28]=(...r)=>n.closeDialog&&n.closeDialog(...r))},"确定")):_t("",!0)])])])):_t("",!0)])}const qc=Wl(Bl,[["render",kc],["__scopeId","data-v-2ece8dbe"]]);Ml(qc).mount("#app");

@@ -19,6 +19,7 @@ type ScanResult struct {
 	IataCode    string  `json:"iataCode"`
 	CountryCode string  `json:"countryCode"`
 	ChineseName string  `json:"chineseName"`
+	Attribution string  `json:"attribution"`
 	Success     bool    `json:"success"`
 }
 
@@ -145,6 +146,7 @@ func (s *Scanner) probe(ip string, port int) ScanResult {
 	return ScanResult{
 		IP: ip, Port: port, LatencyMs: latency,
 		IataCode: iata, CountryCode: countryByColo[iata], ChineseName: name, Success: true,
+		Attribution: siteAttribution(ip, iata, name),
 	}
 }
 
