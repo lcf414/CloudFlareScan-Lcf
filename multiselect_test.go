@@ -96,6 +96,98 @@ func TestFullSpeedTestUsesAllScannedResults(t *testing.T) {
 	}
 }
 
+func TestCountryLatencyLimitsApplyToBothSpeedModes(t *testing.T) {
+	results := []ScanResult{
+		{Port: 443, IataCode: "SIN", CountryCode: "SG", LatencyMs: 25},
+		{Port: 8443, IataCode: "SIN", CountryCode: "SG", LatencyMs: 35},
+		{Port: 2053, IataCode: "KIX", CountryCode: "JP", LatencyMs: 40},
+		{Port: 2083, IataCode: "NRT", CountryCode: "JP", LatencyMs: 54},
+		{Port: 2087, IataCode: "HKG", CountryCode: "HK", LatencyMs: 22},
+		{Port: 2096, LatencyMs: 30},
+	}
+	limits := map[string]float64{"SG": 25, "JP": 50, "HK": 20, "": 30}
+	for _, tc := range []struct {
+		name    string
+		regions []string
+		count   int
+		ports   []int
+	}{
+		{name: "regional", regions: []string{"SIN", "NRT", "KIX"}, count: 3, ports: []int{443, 2053}},
+		{name: "full", ports: []int{443, 2096, 2053}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tester := newSpeedTester(results, tc.regions, tc.count, 0)
+			tester.countryLatencyLimits = limits
+			var ports []int
+			for _, result := range tester.targets() {
+				ports = append(ports, result.Port)
+			}
+			if !reflect.DeepEqual(ports, tc.ports) {
+				t.Fatalf("selected ports = %v, want %v", ports, tc.ports)
+			}
+		})
+	}
+	app := &App{lastScanResults: results}
+	if err := app.StartCountryFilteredSpeedTest([]string{"SIN"}, 0, map[string]float64{"SG": 15}); err == nil {
+		t.Fatal("started a speed test without eligible targets")
+	}
+}
+
+func TestFullCountrySpeedTargetsSelectLowestFiftyLatencies(t *testing.T) {
+	results := []ScanResult{
+		{IataCode: "NRT", CountryCode: "JP", LatencyMs: 0.5},
+		{IataCode: "HKG", CountryCode: "HK", LatencyMs: 0.6},
+		{IataCode: "KIX", CountryCode: "JP", LatencyMs: 90},
+	}
+	for latency := 70; latency > 0; latency-- {
+		results = append(results, ScanResult{IataCode: "SIN", CountryCode: "SG", LatencyMs: float64(latency)})
+	}
+	tester := newSpeedTester(results, nil, 0, 0)
+	tester.countryLatencyLimits = map[string]float64{"SG": 65, "JP": 100, "HK": 0.4}
+	targets := tester.targets()
+	if len(targets) != 50 || targets[0].LatencyMs != 0.5 || targets[49].LatencyMs != 49 {
+		t.Fatalf("expected 50 targets from 0.5 to 49 ms, got %+v", targets)
+	}
+}
+
+func TestRegionalCountrySpeedTargetsShareFiftySlots(t *testing.T) {
+	var results []ScanResult
+	for latency := 60; latency > 0; latency-- {
+		results = append(results,
+			ScanResult{IataCode: "SIN", CountryCode: "SG", LatencyMs: float64(latency)},
+			ScanResult{IataCode: "NRT", CountryCode: "JP", LatencyMs: float64(100 + latency)},
+			ScanResult{IataCode: "ICN", CountryCode: "KR", LatencyMs: float64(200 + latency)},
+		)
+	}
+	for _, tc := range []struct {
+		name     string
+		regions  []string
+		jpLimit  float64
+		expected map[string]int
+	}{
+		{name: "equal shares", regions: []string{"SIN", "NRT"}, jpLimit: 160, expected: map[string]int{"SIN": 25, "NRT": 25}},
+		{name: "redistribute unused slots", regions: []string{"SIN", "NRT"}, jpLimit: 105, expected: map[string]int{"SIN": 45, "NRT": 5}},
+		{name: "remainder", regions: []string{"SIN", "NRT", "ICN"}, jpLimit: 160, expected: map[string]int{"SIN": 17, "NRT": 17, "ICN": 16}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tester := newSpeedTester(results, tc.regions, 0, 0)
+			tester.countryLatencyLimits = map[string]float64{"SG": 60, "JP": tc.jpLimit, "KR": 260}
+			counts := make(map[string]int)
+			latencyOffsets := map[string]float64{"SIN": 0, "NRT": 100, "ICN": 200}
+			for _, target := range tester.targets() {
+				counts[target.IataCode]++
+				wantLatency := latencyOffsets[target.IataCode] + float64(counts[target.IataCode])
+				if target.LatencyMs != wantLatency {
+					t.Fatalf("target for %s has latency %.1f, want %.1f", target.IataCode, target.LatencyMs, wantLatency)
+				}
+			}
+			if !reflect.DeepEqual(counts, tc.expected) {
+				t.Fatalf("targets by region = %v, want %v", counts, tc.expected)
+			}
+		})
+	}
+}
+
 func TestSpeedThresholdDiscardsFailuresWithoutLoggingThem(t *testing.T) {
 	results := []ScanResult{
 		{IP: "192.0.2.1", Port: 443, IataCode: "SIN"},
@@ -142,27 +234,28 @@ func TestSpeedThresholdDiscardsFailuresWithoutLoggingThem(t *testing.T) {
 	}
 }
 
-func TestSpeedRateLimitRetriesOncePerStreakAndCompletesAllTargets(t *testing.T) {
-	results := []ScanResult{{IP: "192.0.2.1"}, {IP: "192.0.2.2"}, {IP: "192.0.2.3"}, {IP: "192.0.2.4"}, {IP: "192.0.2.5"}}
-	limited := downloadMeasurement{failure: speedRateLimitFailure, retryAfterHeader: "3600"}
+func TestSpeedRateLimitPausesQueueAndResumesAtInterruptedTarget(t *testing.T) {
+	results := []ScanResult{{IP: "192.0.2.1"}, {IP: "192.0.2.2"}, {IP: "192.0.2.3"}, {IP: "192.0.2.4"}}
 	responses := []downloadMeasurement{
-		{speed: 1}, limited, limited, limited, {speed: 4}, limited, {speed: 5},
+		{speed: 1},
+		{failure: speedRateLimitFailure, retryAfterHeader: "3600"},
+		{failure: speedRateLimitFailure, retryAfterHeader: "invalid"},
+		{speed: 2},
+		{failure: speedRateLimitFailure},
+		{speed: 3},
+		{speed: 4},
 	}
 	tester := newSpeedTester(results, nil, 0, 0)
 	var measured []SpeedResult
 	var attempts []string
 	var completed []int
-	var skipped []string
 	var waits []time.Duration
 	var notices []time.Duration
 	var logs []string
 	tester.OnComplete = func(rows []SpeedResult) { measured = rows }
 	tester.OnProgress = func(done, _ int) { completed = append(completed, done) }
 	tester.OnRejected = func(candidate ScanResult, result SpeedResult) {
-		if result.FailureReason != speedRateLimitFailure {
-			t.Errorf("unexpected failure: %+v", result)
-		}
-		skipped = append(skipped, candidate.IP)
+		t.Errorf("unexpected rejection for %s: %+v", candidate.IP, result)
 	}
 	tester.OnRateLimit = func(delay time.Duration) { notices = append(notices, delay) }
 	tester.OnLog = func(line string) { logs = append(logs, line) }
@@ -177,37 +270,48 @@ func TestSpeedRateLimitRetriesOncePerStreakAndCompletesAllTargets(t *testing.T) 
 		waits = append(waits, delay)
 		return true
 	})
-	if !reflect.DeepEqual(attempts, []string{"192.0.2.1", "192.0.2.2", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5", "192.0.2.5"}) || !reflect.DeepEqual(completed, []int{1, 2, 3, 4, 5}) {
+	if !reflect.DeepEqual(attempts, []string{"192.0.2.1", "192.0.2.2", "192.0.2.2", "192.0.2.2", "192.0.2.3", "192.0.2.3", "192.0.2.4"}) || !reflect.DeepEqual(completed, []int{1, 2, 3, 4}) {
 		t.Fatalf("attempted=%v, completed=%v", attempts, completed)
 	}
 	const betweenTargets = 300 * time.Millisecond
-	const retry = 10 * time.Second
-	if !reflect.DeepEqual(waits, []time.Duration{betweenTargets, retry, time.Second, time.Second, betweenTargets, retry}) || !reflect.DeepEqual(notices, []time.Duration{retry, retry}) {
+	if !reflect.DeepEqual(waits, []time.Duration{betweenTargets, time.Hour, 2 * time.Minute, betweenTargets, time.Minute, betweenTargets}) || !reflect.DeepEqual(notices, []time.Duration{time.Hour, 2 * time.Minute, time.Minute}) {
 		t.Fatalf("waits=%v, notices=%v", waits, notices)
 	}
-	if !reflect.DeepEqual(skipped, []string{"192.0.2.2", "192.0.2.3"}) || len(measured) != 3 || measured[0].IP != "192.0.2.5" || measured[2].IP != "192.0.2.1" {
-		t.Fatalf("qualified=%v, skipped=%v", measured, skipped)
+	if len(measured) != 4 || measured[0].IP != "192.0.2.4" || measured[3].IP != "192.0.2.1" {
+		t.Fatalf("qualified=%v", measured)
 	}
-	if len(logs) != 6 || !strings.Contains(logs[2], `Retry-After="3600"`) || !strings.Contains(logs[2], "等待 10 秒") {
+	if len(logs) != 8 || !strings.Contains(logs[2], `Retry-After="3600"`) || !strings.Contains(logs[2], "暂停测速队列") {
 		t.Fatalf("rate-limit logs = %q", logs)
 	}
 }
 
+func TestRetryAfterDelaySupportsHTTPDate(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	if delay, valid := retryAfterDelay("Wed, 09 Dec 2026 12:02:00 GMT", now); !valid || delay != 2*time.Minute {
+		t.Fatalf("HTTP date delay = %s, valid = %t", delay, valid)
+	}
+}
+
 func TestSpeedRateLimitWaitCanBeStopped(t *testing.T) {
-	tester := newSpeedTester([]ScanResult{{IP: "192.0.2.1"}}, nil, 0, 0)
+	tester := newSpeedTester([]ScanResult{{IP: "192.0.2.1"}, {IP: "192.0.2.2"}, {IP: "192.0.2.3"}}, nil, 0, 0)
 	attempts := 0
+	var measured []SpeedResult
+	tester.OnComplete = func(rows []SpeedResult) { measured = rows }
 	tester.OnRateLimit = func(wait time.Duration) {
-		if wait != 10*time.Second {
-			t.Errorf("pause=%v, expected 10s", wait)
+		if wait != time.Minute {
+			t.Errorf("pause=%v, expected 1m", wait)
 		}
 		tester.Stop()
 	}
 	tester.run(func(string, int, int) downloadMeasurement {
 		attempts++
+		if attempts == 1 {
+			return downloadMeasurement{speed: 1}
+		}
 		return downloadMeasurement{failure: speedRateLimitFailure}
 	})
-	if attempts != 1 {
-		t.Errorf("attempts=%d", attempts)
+	if attempts != 2 || len(measured) != 1 || measured[0].IP != "192.0.2.1" {
+		t.Errorf("attempts=%d, measured=%v", attempts, measured)
 	}
 	app := &App{speedRetryAfter: time.Now().Add(10 * time.Second)}
 	if err := app.StartAllScannedSpeedTest(); err == nil || !strings.Contains(err.Error(), "HTTP 429") {

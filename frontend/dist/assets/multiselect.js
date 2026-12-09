@@ -293,35 +293,104 @@ export function createExportDialog({ ref, watch, createVNode: h }, RegionCheckli
   };
 }
 
+function requestCountryLatencyLimits(results, regions) {
+  const selectedRegions = new Set(regions);
+  const countries = new Map();
+  let total = 0;
+  for (const result of results) {
+    if (selectedRegions.size && !selectedRegions.has((result.iataCode || '').trim().toUpperCase())) continue;
+    const code = (result.countryCode || '').trim().toUpperCase();
+    if (!countries.has(code)) countries.set(code, []);
+    countries.get(code).push(result.latencyMs);
+    total++;
+  }
+
+  const dialog = document.createElement('dialog');
+  dialog.className = 'cfs-export-dialog cfs-country-latency-dialog';
+  dialog.setAttribute('aria-labelledby', 'cfs-country-latency-title');
+  dialog.setAttribute('aria-describedby', 'cfs-country-latency-note');
+  dialog.innerHTML = `<form>
+    <h2 id="cfs-country-latency-title">国家延迟上限</h2>
+    <p id="cfs-country-latency-note">默认上限是本轮各国家或地区候选线路的平均扫描延迟，可手动调整。</p>
+    <div class="cfs-country-latency-list"></div>
+    <p class="cfs-country-latency-count" aria-live="polite"></p>
+    <p class="cfs-country-latency-batch-note"></p>
+    <div class="cfs-export-actions">
+      <button type="button">取消</button>
+      <button type="submit" class="cfs-export-submit">开始测速</button>
+    </div>
+  </form>`;
+  const form = dialog.querySelector('form');
+  const list = dialog.querySelector('.cfs-country-latency-list');
+  const summary = dialog.querySelector('.cfs-country-latency-count');
+  dialog.querySelector('.cfs-country-latency-batch-note').textContent = regions.length
+    ? '每轮最多测速 50 条。所选地区均分名额，各地区优先测低延迟线路，剩余名额分给其他地区。'
+    : '为减少触发 Cloudflare 限流，每轮按延迟从低到高选取最多 50 条符合上限的线路测速。';
+  const start = dialog.querySelector('[type="submit"]');
+  const names = new Intl.DisplayNames(['zh-CN'], { type: 'region' });
+  const inputs = [...countries].sort(([a], [b]) => Number(!a) - Number(!b) || a.localeCompare(b)).map(([code, latencies]) => {
+    const country = /^[A-Z]{2}$/.test(code) ? `${names.of(code)}（${code}）` : code || '国家或地区未知';
+    const row = document.createElement('label');
+    const name = document.createElement('span');
+    name.textContent = country;
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.step = 'any';
+    input.required = true;
+    const average = latencies.reduce((sum, latency) => sum + latency, 0) / latencies.length;
+    input.value = String(Number(average.toFixed(3)));
+    const unit = document.createElement('span');
+    unit.textContent = 'ms';
+    row.append(name, input, unit);
+    list.append(row);
+    return { code, input, latencies };
+  });
+
+  function updateCount() {
+    let eligible = 0;
+    let valid = true;
+    for (const { input, latencies } of inputs) {
+      const limit = input.valueAsNumber;
+      if (!Number.isFinite(limit) || limit <= 0) {
+        valid = false;
+        continue;
+      }
+      for (const latency of latencies) if (latency <= limit) eligible++;
+    }
+    summary.textContent = `总条数 ${total} 条，${valid ? `符合上限 ${eligible} 条` : '请输入大于 0 的延迟上限。'}`;
+    start.disabled = !valid || eligible === 0;
+  }
+
+  return new Promise(resolve => {
+    let limits = null;
+    form.addEventListener('input', updateCount);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (start.disabled) return;
+      limits = Object.fromEntries(inputs.map(({ code, input }) => [code, input.valueAsNumber]));
+      dialog.close();
+    });
+    dialog.querySelector('[type="button"]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(limits);
+    }, { once: true });
+    updateCount();
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 export function createScanActions({ refs, settings, app, on, off, showDialog, appendLog, clearLogs, nextTick }) {
   const {
     busy, scanRunning, scanResults, speedResults, rejectedSpeedResults, speedTestCompleted, activeTab, selectedRegions, selectedPorts,
-    regionOptions, speedCount, progressPercent, statusText, speedText, checkingRoute, routeState, routeRefreshing,
+    regionOptions, progressPercent, statusText, speedText, checkingRoute, routeState, routeRefreshing,
     exportVisible, exporting, exportRegionOptions,
   } = refs;
   let task = null;
-  let manualRegionalCount = null;
-
-  function regionalSpeedLimit() {
-    const regions = new Set(selectedRegions.value);
-    return regionOptions.value.reduce((sum, option) => sum + (regions.has(option.code) ? option.count : 0), 0);
-  }
-
-  function setSpeedCount(value) {
-    speedCount.value = value;
-    const count = Number(value);
-    if (selectedRegions.value.length && Number.isInteger(count) && count > 0 && count <= regionalSpeedLimit()) {
-      manualRegionalCount = count;
-    }
-  }
 
   function changeRegionSelection(regions) {
-    if (!selectedRegions.value.length && regions.length) {
-      manualRegionalCount = null;
-    }
     selectedRegions.value = regions;
-    const limit = regionalSpeedLimit();
-    speedCount.value = limit ? Math.min(manualRegionalCount ?? limit, limit) : '';
   }
 
   function updateScanResults(results) {
@@ -494,26 +563,19 @@ export function createScanActions({ refs, settings, app, on, off, showDialog, ap
 
   async function startSpeedTest(regional) {
     if (busy.value || checkingRoute.value || !scanResults.value.length) return;
-    let regions = [];
-    let count = 0;
-    if (regional) {
-      regions = [...selectedRegions.value];
-      if (!regions.length) {
-        showDialog('请至少勾选一个地区', 'alert');
-        return;
-      }
-      count = Number(speedCount.value);
-      const limit = regionalSpeedLimit();
-      if (!Number.isInteger(count) || count < 1 || count > limit) {
-        showDialog(`测速数量范围：1-${limit}`, 'alert');
-        return;
-      }
+    const regions = regional ? [...selectedRegions.value] : [];
+    if (regional && !regions.length) {
+      showDialog('请至少勾选一个地区', 'alert');
+      return;
     }
+    const countryLimits = await requestCountryLatencyLimits(scanResults.value, regions);
+    if (!countryLimits) return;
     const minimumSpeed = settings.minimumSpeedMBps;
-    await runWithRoute(() => app().CheckSpeedTestRoute(regions, count), () => runSpeedTest(regional, regions, count, minimumSpeed));
+    await runWithRoute(() => app().CheckCountrySpeedTestRoute(regions, countryLimits),
+      () => runSpeedTest(regional, regions, minimumSpeed, countryLimits));
   }
 
-  async function runSpeedTest(regional, regions, count, minimumSpeed) {
+  async function runSpeedTest(regional, regions, minimumSpeed, countryLimits) {
     if (busy.value) return;
     const previousSpeed = speedResults.value;
     const previousRejected = rejectedSpeedResults.value;
@@ -541,6 +603,7 @@ export function createScanActions({ refs, settings, app, on, off, showDialog, ap
       },
       'speed-rate-limit': retryAt => {
         clearWaitTimer();
+        const resumeTime = new Date(retryAt).toLocaleString('zh-CN', { hour12: false });
         function updateCountdown() {
           if (current.stopping) {
             clearWaitTimer();
@@ -552,25 +615,24 @@ export function createScanActions({ refs, settings, app, on, off, showDialog, ap
             clearWaitTimer();
             return;
           }
-          statusText.value = `HTTP 429 限流，${seconds} 秒后重试一次`;
+          statusText.value = `HTTP 429 暂停测速，预计 ${resumeTime} 续测`;
         }
         waitTimer = setInterval(updateCountdown, 1000);
         updateCountdown();
       },
-      'speed-completed': (returned, remainingCandidates, rateLimitedCount) => {
+      'speed-completed': (returned, remainingCandidates) => {
         clearWaitTimer();
         speedResults.value = returned || [];
         speedTestCompleted.value = true;
         updateScanResults(remainingCandidates || []);
         activeTab.value = 'speed';
-        const skipped = rateLimitedCount > 0 ? `，限流跳过 ${rateLimitedCount} 项` : '';
-        const summary = `测速完成，合格 ${speedResults.value.length} 项${skipped}`;
+        const summary = `测速${current.stopping ? '已停止' : '完成'}，合格 ${speedResults.value.length} 项`;
         appendLog(`${summary}。`);
         finish(current, summary);
       },
     });
     try {
-      await app().StartFilteredSpeedTest(regions, count, minimumSpeed);
+      await app().StartCountryFilteredSpeedTest(regions, minimumSpeed, countryLimits);
     } catch (error) {
       clearWaitTimer();
       if (task === current) {
@@ -634,7 +696,7 @@ export function createScanActions({ refs, settings, app, on, off, showDialog, ap
   return {
     startScan, startFullSpeed: () => startSpeedTest(false), startRegionSpeed: () => startSpeedTest(true), showStopDialog,
     refreshRouteStatus,
-    changeRegionSelection, regionalSpeedLimit, setSpeedCount, openExport, exportResults,
+    changeRegionSelection, openExport, exportResults,
     closeExport: () => { exportVisible.value = false; },
   };
 }

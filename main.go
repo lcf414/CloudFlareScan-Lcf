@@ -16,7 +16,7 @@ func main() {
 	app := NewApp()
 
 	err := wails.Run(&options.App{
-		Title:     "CloudFlare Scan",
+		Title:     "CloudFlareScan-Lcf",
 		Width:     1358,
 		Height:    828,
 		MinWidth:  800,

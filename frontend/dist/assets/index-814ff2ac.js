@@ -33,7 +33,7 @@ function updateMessage(result) {
     default: return "暂时无法检查更新，请稍后重试";
   }
 }
-const Wl=(e,t)=>{const s=e.__vccOpts||e;for(const[n,i]of t)s[n]=i;return s},Bl={name:"App",setup(){const e=ne(!1),t=ne([]),s=ne([]),n=ne([]),i=ne("log"),o=ne(null),r=ne([]),l=ne(""),f=ne([443]),p=[443,2053,2083,2087,2096,8443].map(code => ({ code, display: String(code) })),a=ne(0),h=ne("就绪"),x=ne("速度: 0 IP/秒"),T={maxWorkers:150,latencyThreshold:220,v4Sample:1,v6Sample:100,minimumSpeedMBps:0.1},N=Jt({...T}),E=Jt({...T});try{const A=localStorage.getItem("cf-scanner-settings");A&&Object.assign(N,JSON.parse(A))}catch{}const z=ne(!1),$=()=>{Object.assign(E,N),z.value=!0},H=()=>{z.value=!1},q=()=>{const A=parseInt(E.maxWorkers);if(isNaN(A)||A<10||A>200){L("线程范围：10-200","alert");return}const D=parseInt(E.latencyThreshold);if(isNaN(D)||D<10||D>500){L("延迟上限范围：10-500 ms","alert");return}const j=parseInt(E.v4Sample);if(isNaN(j)||j<1||j>5){L("IPv4采样数范围：1-5","alert");return}const ie=parseInt(E.v6Sample);if(isNaN(ie)||ie<100||ie>300){L("IPv6采样数范围：100-300","alert");return}
+const Wl=(e,t)=>{const s=e.__vccOpts||e;for(const[n,i]of t)s[n]=i;return s},Bl={name:"App",setup(){const e=ne(!1),t=ne([]),s=ne([]),n=ne([]),i=ne("log"),o=ne(null),r=ne([]),f=ne([443]),p=[443,2053,2083,2087,2096,8443].map(code => ({ code, display: String(code) })),a=ne(0),h=ne("就绪"),x=ne("速度: 0 IP/秒"),T={maxWorkers:150,latencyThreshold:220,v4Sample:1,v6Sample:100,minimumSpeedMBps:0.1},N=Jt({...T}),E=Jt({...T});try{const A=localStorage.getItem("cf-scanner-settings");A&&Object.assign(N,JSON.parse(A))}catch{}const z=ne(!1),$=()=>{Object.assign(E,N),z.value=!0},H=()=>{z.value=!1},q=()=>{const A=parseInt(E.maxWorkers);if(isNaN(A)||A<10||A>200){L("线程范围：10-200","alert");return}const D=parseInt(E.latencyThreshold);if(isNaN(D)||D<10||D>500){L("延迟上限范围：10-500 ms","alert");return}const j=parseInt(E.v4Sample);if(isNaN(j)||j<1||j>5){L("IPv4采样数范围：1-5","alert");return}const ie=parseInt(E.v6Sample);if(isNaN(ie)||ie<100||ie>300){L("IPv6采样数范围：100-300","alert");return}
 const minimumSpeed = Number(E.minimumSpeedMBps);
 if (E.minimumSpeedMBps === "" || !Number.isFinite(minimumSpeed) || minimumSpeed < 0) {
   L("最低下载速度必须为大于或等于 0 的数字", "alert");
@@ -57,7 +57,7 @@ const exportRegionOptions = ne([]);
 const taskActions = createScanActions({
   refs: {
     busy: e, scanRunning, scanResults: t, speedResults: s, rejectedSpeedResults, speedTestCompleted, activeTab: i, selectedRegions: r,
-    selectedPorts: f, regionOptions: I, speedCount: l, progressPercent: a,
+    selectedPorts: f, regionOptions: I, progressPercent: a,
     statusText: h, speedText: x, checkingRoute, routeState, routeRefreshing, exportVisible, exporting, exportRegionOptions,
   },
   settings: N, app: () => window.go.main.App, on: je, off: te,
@@ -88,17 +88,16 @@ return {
   previewExport: (format, layout, regions, count, includeAttribution) =>
     window.go.main.App.PreviewLimitedRegionResultsWithAttribution(format, layout, regions, count, includeAttribution),
   busy: e, scanRunning, scanResults: t, speedResults: s, rejectedSpeedResults, showRejectedSpeedResults, speedTestCompleted, logs: n, activeTab: i, logContainer: o,
-  selectedRegions: r, regionOptions: I, speedCount: l, selectedPorts: f, portOptions: p,
+  selectedRegions: r, regionOptions: I, selectedPorts: f, portOptions: p,
   progressPercent: a, statusText: h, speedText: x, settings: N, draftSettings: E,
   settingsVisible: z, openSettings: $, closeSettings: H, saveSettings: q,
   dialogVisible: tt, dialogMessage: ot, dialogType: gt, closeDialog: W, dialogConfirm: Be,
   checkingRoute, routeState, routeRefreshing, exportVisible, exporting, exportRegionOptions, ...taskActions,
   logsHidden, toggleLogs: () => { logsHidden.value = !logsHidden.value; },
-  copyIP:A=>{navigator.clipboard.writeText(A),h.value=`已复制: ${A.length>30?A.substring(0,27)+"...":A}`,setTimeout(()=>{h.value="就绪"},2e3)}}}},kl={class:"app-container"},ql={class:"header"},rc={class:"input-group cfs-speed-input"},lc=["max","disabled"],cc={class:"input-group cfs-port-group"},ac={class:"progress-bar"},dc={class:"status-bar"},pc={class:"status-text"},hc={class:"speed-text"},gc={class:"tab-bar"},mc={class:"log-area",id:"cfs-scan-log",ref:"logContainer"},Cc={class:"settings-panel"},Tc={class:"settings-header"},Oc={class:"settings-body"},Ec={class:"settings-row"},Ic={class:"settings-item"},Pc=["disabled"],Ac={class:"settings-item"},Rc=["disabled"],Mc={class:"settings-row"},Fc={class:"settings-item"},Nc=["disabled"],Dc={class:"settings-item"},jc=["disabled"],Uc={class:"settings-footer"},Kc={class:"dialog-panel"},Wc={class:"dialog-message"},Bc={class:"dialog-buttons"};function kc(e,t,s,n,i,o){
-const speedLimit = n.regionalSpeedLimit();
+  copyIP:A=>{navigator.clipboard.writeText(A),h.value=`已复制: ${A.length>30?A.substring(0,27)+"...":A}`,setTimeout(()=>{h.value="就绪"},2e3)}}}},kl={class:"app-container"},ql={class:"header"},cc={class:"input-group cfs-port-group"},ac={class:"progress-bar"},dc={class:"status-bar"},pc={class:"status-text"},hc={class:"speed-text"},gc={class:"tab-bar"},mc={class:"log-area",id:"cfs-scan-log",ref:"logContainer"},Cc={class:"settings-panel"},Tc={class:"settings-header"},Oc={class:"settings-body"},Ec={class:"settings-row"},Ic={class:"settings-item"},Pc=["disabled"],Ac={class:"settings-item"},Rc=["disabled"],Mc={class:"settings-row"},Fc={class:"settings-item"},Nc=["disabled"],Dc={class:"settings-item"},jc=["disabled"],Uc={class:"settings-footer"},Kc={class:"dialog-panel"},Wc={class:"dialog-message"},Bc={class:"dialog-buttons"};function kc(e,t,s,n,i,o){
 const logsVisible = n.activeTab === "log" && !n.logsHidden;
 const taskLocked = n.busy || n.checkingRoute;
-return ce(),ae("div",kl,[w("div",ql,[t[30]||(t[30]=w("div",{class:"title"},[w("span",{style:{color:"#b34413"}},"CloudFlare"),w("span",{style:{color:"#111827"}}," Scan")],-1)),
+return ce(),ae("div",kl,[w("div",ql,[t[30]||(t[30]=w("div",{class:"title cfs-brand"},[w("img",{class:"cfs-brand-logo",src:"/assets/lcf-logo.png",alt:""}),w("span",{style:{color:"#b34413"}},"CloudFlare"),w("span",{style:{color:"#754c36"}},"Scan-Lcf")],-1)),
   w("div", { class: "cfs-project-actions" }, [
     w("a", { href: githubProjectURL, title: githubProjectURL, onClick: n.openProject }, "GitHub 项目", 8, ["onClick"]),
     w("button", { type: "button", disabled: n.updateChecking, onClick: n.checkForUpdate },
@@ -137,13 +136,6 @@ w("div", { class: "cfs-toolbar", role: "group", 'aria-label': "扫描和测速" 
       label: "端口", options: n.portOptions, modelValue: n.selectedPorts, disabled: taskLocked,
       'onUpdate:modelValue': values => { n.selectedPorts = values; },
     }, null, 16),
-  ]),
-  w("div", rc, [
-    w("label", { class: "label", for: "cfs-speed-count", title: "仅用于地区测速" }, "测速数量"),
-    Ne(w("input", {
-      id: "cfs-speed-count", type: "number", min: 1, max: speedLimit || null, step: 1,
-      class: "input-tiny", 'onUpdate:modelValue': n.setSpeedCount, disabled: taskLocked || !speedLimit,
-    }, null, 8, lc), [[yt, n.speedCount, void 0, { number: true }]]),
   ]),
 ]),
 w("div", { class: "cfs-region-row" }, [

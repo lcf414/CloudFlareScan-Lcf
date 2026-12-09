@@ -131,14 +131,30 @@ func (a *App) StartMultiRegionSpeedTest(regionCodes []string, maxCount int) erro
 
 // 空地区列表表示完全测速。
 func (a *App) StartFilteredSpeedTest(regionCodes []string, maxCount int, minimumSpeedMBps float64) error {
+	return a.startFilteredSpeedTest(regionCodes, maxCount, minimumSpeedMBps, nil)
+}
+
+func (a *App) StartCountryFilteredSpeedTest(regionCodes []string, minimumSpeedMBps float64, countryLimits map[string]float64) error {
+	if len(countryLimits) == 0 {
+		return fmt.Errorf("请设置国家延迟上限")
+	}
+	return a.startFilteredSpeedTest(regionCodes, 0, minimumSpeedMBps, countryLimits)
+}
+
+func (a *App) startFilteredSpeedTest(regionCodes []string, maxCount int, minimumSpeedMBps float64, countryLimits map[string]float64) error {
 	if minimumSpeedMBps < 0 || math.IsNaN(minimumSpeedMBps) || math.IsInf(minimumSpeedMBps, 0) {
 		return fmt.Errorf("最低下载速度必须为大于或等于 0 的数字")
+	}
+	for _, limit := range countryLimits {
+		if limit <= 0 || math.IsNaN(limit) || math.IsInf(limit, 0) {
+			return fmt.Errorf("国家延迟上限必须为大于 0 的数字")
+		}
 	}
 	regions := normalizedRegions(regionCodes)
 	if len(regionCodes) > 0 && len(regions) == 0 {
 		return fmt.Errorf("请至少勾选一个地区")
 	}
-	return a.startSpeedTest(regions, maxCount, 0, minimumSpeedMBps)
+	return a.startSpeedTestWithCountryLimits(regions, maxCount, 0, minimumSpeedMBps, countryLimits)
 }
 
 func normalizedRegions(regionCodes []string) []string {
@@ -152,6 +168,10 @@ func normalizedRegions(regionCodes []string) []string {
 }
 
 func (a *App) startSpeedTest(regions []string, maxCount, port int, minimumSpeedMBps float64) error {
+	return a.startSpeedTestWithCountryLimits(regions, maxCount, port, minimumSpeedMBps, nil)
+}
+
+func (a *App) startSpeedTestWithCountryLimits(regions []string, maxCount, port int, minimumSpeedMBps float64, countryLimits map[string]float64) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.currentScanner != nil || a.currentSpeedTester != nil {
@@ -163,7 +183,7 @@ func (a *App) startSpeedTest(regions []string, maxCount, port int, minimumSpeedM
 	if len(a.lastScanResults) == 0 {
 		return fmt.Errorf("没有可用的 IP，请先进行扫描")
 	}
-	if len(regions) > 0 {
+	if len(regions) > 0 && countryLimits == nil {
 		limit := 0
 		for _, result := range a.lastScanResults {
 			if slices.Contains(regions, strings.ToUpper(result.IataCode)) {
@@ -179,22 +199,20 @@ func (a *App) startSpeedTest(regions []string, maxCount, port int, minimumSpeedM
 	}
 
 	tester := newSpeedTester(a.lastScanResults, regions, maxCount, port)
+	tester.countryLatencyLimits = countryLimits
+	if countryLimits != nil && len(tester.targets()) == 0 {
+		return fmt.Errorf("没有符合国家延迟上限的线路，请调高上限后重试")
+	}
 	tester.minimumSpeedMBps = minimumSpeedMBps
 	a.currentSpeedTester = tester
-	// 测速结束后删除不合格候选。因限流未取得测速结果的候选留待下次测速。
+	// 测速结束后删除不合格候选，尚未测完的候选继续保留。
 	type address struct {
 		ip   string
 		port int
 	}
 	rejected := make(map[address]struct{})
-	rateLimitedCount := 0
 	tester.OnRejected = func(candidate ScanResult, result SpeedResult) {
-		if result.FailureReason == speedRateLimitFailure {
-			rateLimitedCount++
-			result.FailureReason = "HTTP 429 限流，未测得速度"
-		} else {
-			rejected[address{candidate.IP, candidate.Port}] = struct{}{}
-		}
+		rejected[address{candidate.IP, candidate.Port}] = struct{}{}
 		runtime.EventsEmit(a.ctx, "speed-rejected", result)
 	}
 	tester.OnLog = a.EmitLog
@@ -223,7 +241,7 @@ func (a *App) startSpeedTest(regions []string, maxCount, port int, minimumSpeedM
 				return discard
 			})
 		}
-		runtime.EventsEmit(a.ctx, "speed-completed", results, a.lastScanResults, rateLimitedCount)
+		runtime.EventsEmit(a.ctx, "speed-completed", results, a.lastScanResults)
 	}
 	go tester.Run()
 	return nil

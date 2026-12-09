@@ -1,14 +1,14 @@
 {
   "name": "cf-scanner",
-  "outputfilename": "CloudFlareScan",
+  "outputfilename": "CloudFlareScan-Lcf",
   "author": {
     "name": "xiaolin-007",
     "email": ""
   },
   "info": {
     "companyName": "小琳解说",
-    "productName": "CloudFlareScan",
-    "productVersion": "1.0.1",
+    "productName": "CloudFlareScan-Lcf",
+    "productVersion": "1.0.2",
     "copyright": "Copyright © 2026 xiaolin-007",
     "comments": ""
   }

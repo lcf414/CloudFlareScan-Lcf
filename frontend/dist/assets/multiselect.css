@@ -93,16 +93,6 @@
   accent-color: #c2410c;
 }
 
-#cfs-speed-count {
-  appearance: textfield;
-}
-
-#cfs-speed-count::-webkit-inner-spin-button,
-#cfs-speed-count::-webkit-outer-spin-button {
-  appearance: none;
-  margin: 0;
-}
-
 .cfs-export-dialog {
   --cfs-export-label-width: 40px;
   --cfs-export-gap: 8px;
@@ -130,6 +120,46 @@
 
 .cfs-export-dialog h2 {
   font-size: 16px;
+}
+
+.cfs-country-latency-dialog {
+  width: min(420px, calc(100vw - 32px));
+}
+
+.cfs-country-latency-list {
+  display: grid;
+  gap: 6px;
+  max-height: min(54vh, 400px);
+  overflow-y: auto;
+  padding: 3px;
+}
+
+.cfs-country-latency-list label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px 22px;
+  align-items: center;
+  gap: 8px;
+}
+
+.cfs-country-latency-list input {
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--cfs-line);
+  border-radius: 5px;
+  background: var(--cfs-surface);
+  color: var(--cfs-ink);
+  font: inherit;
+}
+
+.cfs-country-latency-count,
+.cfs-country-latency-batch-note,
+#cfs-country-latency-note {
+  margin: 0;
+}
+
+.cfs-country-latency-batch-note,
+#cfs-country-latency-note {
+  color: var(--cfs-muted);
 }
 
 .cfs-export-row {
@@ -354,6 +384,17 @@
   font-size: 25px;
 }
 
+.app-container .cfs-brand {
+  white-space: nowrap;
+}
+
+.cfs-brand-logo {
+  width: 32px;
+  height: 32px;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
 .app-container .settings-icon-btn,
 .app-container .input-group {
   border-color: var(--cfs-line);
@@ -363,7 +404,7 @@
 
 .cfs-toolbar {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(118px, 1.12fr) minmax(124px, 1.12fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(118px, 1.12fr);
   gap: 8px;
 }
 
@@ -426,16 +467,6 @@
 
 .cfs-region-row:empty {
   display: none;
-}
-
-.app-container .cfs-speed-input {
-  padding-inline: 9px;
-}
-
-.app-container .cfs-speed-input input {
-  flex: 1;
-  min-width: 0;
-  color: var(--cfs-ink);
 }
 
 .cfs-region-checklist {

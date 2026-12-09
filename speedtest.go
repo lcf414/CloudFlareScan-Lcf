@@ -38,25 +38,28 @@ type downloadMeasurement struct {
 }
 
 const (
-	speedRateLimitFailure = "HTTP 429"
-	speedRetryDelay       = 10 * time.Second
+	speedRateLimitFailure   = "HTTP 429"
+	initialSpeedRetryDelay  = time.Minute
+	maximumSpeedRetryDelay  = 15 * time.Minute
+	countrySpeedTargetLimit = 50
 )
 
 // SpeedTester 测速器（串行版本）
 type SpeedTester struct {
-	AllResults       []ScanResult
-	Regions          []string
-	MaxCount         int
-	Port             int
-	minimumSpeedMBps float64
-	stopped          chan struct{}
-	stopOnce         sync.Once
-	OnLog            func(msg string)
-	OnResult         func(result SpeedResult)
-	OnRejected       func(candidate ScanResult, result SpeedResult)
-	OnProgress       func(current, total int)
-	OnRateLimit      func(delay time.Duration)
-	OnComplete       func(results []SpeedResult)
+	AllResults           []ScanResult
+	Regions              []string
+	MaxCount             int
+	Port                 int
+	minimumSpeedMBps     float64
+	countryLatencyLimits map[string]float64
+	stopped              chan struct{}
+	stopOnce             sync.Once
+	OnLog                func(msg string)
+	OnResult             func(result SpeedResult)
+	OnRejected           func(candidate ScanResult, result SpeedResult)
+	OnProgress           func(current, total int)
+	OnRateLimit          func(delay time.Duration)
+	OnComplete           func(results []SpeedResult)
 }
 
 // NewSpeedTester 创建测速器
@@ -85,8 +88,20 @@ func (st *SpeedTester) Stop() {
 
 func (st *SpeedTester) targets() []ScanResult {
 	sorted := slices.Clone(st.AllResults)
+	limit := st.MaxCount
+	if st.countryLatencyLimits != nil {
+		limit = countrySpeedTargetLimit
+		sorted = slices.DeleteFunc(sorted, func(result ScanResult) bool {
+			country := strings.ToUpper(strings.TrimSpace(result.CountryCode))
+			limit, ok := st.countryLatencyLimits[country]
+			return !ok || result.LatencyMs > limit
+		})
+	}
 	sortResultsByLatency(sorted)
 	if len(st.Regions) == 0 {
+		if st.countryLatencyLimits != nil {
+			return sorted[:min(len(sorted), limit)]
+		}
 		return sorted
 	}
 	byRegion := make(map[string][]ScanResult, len(st.Regions))
@@ -94,13 +109,13 @@ func (st *SpeedTester) targets() []ScanResult {
 		byRegion[region] = nil
 	}
 	for _, result := range sorted {
-		region := strings.ToUpper(result.IataCode)
+		region := strings.ToUpper(strings.TrimSpace(result.IataCode))
 		if queue, selected := byRegion[region]; selected {
 			byRegion[region] = append(queue, result)
 		}
 	}
 	// 轮流从各地区取延迟最低的剩余条目，使较小的总数也能覆盖多个地区。
-	limit := min(st.MaxCount, len(sorted))
+	limit = min(limit, len(sorted))
 	targets := make([]ScanResult, 0, limit)
 	active := slices.Clone(st.Regions)
 	for len(active) > 0 {
@@ -138,14 +153,14 @@ func (st *SpeedTester) runWithWait(download func(ip string, port, timeoutSec int
 	testType := "完全测速"
 	if len(st.Regions) > 0 {
 		testType = "地区测速"
-		st.log(fmt.Sprintf("地区测速 %s，合计最多 %d 项", strings.Join(st.Regions, "、"), st.MaxCount))
+		st.log(fmt.Sprintf("地区测速 %s", strings.Join(st.Regions, "、")))
 	}
 
 	total := len(targets)
 	st.log(fmt.Sprintf("将对 %d 个地址与端口组合进行测速", total))
 
 	speedResults := make([]SpeedResult, 0)
-	rateLimited := false
+targetLoop:
 	for idx, target := range targets {
 		if st.isStopped() {
 			break
@@ -156,23 +171,26 @@ func (st *SpeedTester) runWithWait(download func(ip string, port, timeoutSec int
 		}
 		// 测速：下载 50MB，超时 3 秒
 		measurement := download(target.IP, port, 3)
-		if measurement.failure == speedRateLimitFailure && !rateLimited {
-			retryHint := "服务器未返回 Retry-After"
-			if measurement.retryAfterHeader != "" {
-				retryHint = fmt.Sprintf("服务器 Retry-After=%.96q", measurement.retryAfterHeader)
+		fallback := initialSpeedRetryDelay
+		for measurement.failure == speedRateLimitFailure {
+			delay, valid := retryAfterDelay(measurement.retryAfterHeader, time.Now())
+			retryHint := fmt.Sprintf("服务器 Retry-After=%.96q", measurement.retryAfterHeader)
+			if !valid {
+				delay = fallback
+				retryHint = "服务器未提供有效的 Retry-After"
 			}
-			st.log(fmt.Sprintf("第 %d/%d 条收到 HTTP 429，%s。等待 10 秒重试一次，连续限流的条目将跳过。",
-				idx+1, total, retryHint))
+			delay = max(time.Second, delay)
+			st.log(fmt.Sprintf("第 %d/%d 条收到 HTTP 429，%s。暂停测速队列，等待 %s 后从本条继续。",
+				idx+1, total, retryHint, delay.Round(time.Second)))
 			if st.OnRateLimit != nil {
-				st.OnRateLimit(speedRetryDelay)
+				st.OnRateLimit(delay)
 			}
-			if !wait(speedRetryDelay) || st.isStopped() {
-				break
+			if !wait(delay) || st.isStopped() {
+				break targetLoop
 			}
+			fallback = min(2*fallback, maximumSpeedRetryDelay)
 			measurement = download(target.IP, port, 3)
 		}
-		// 连续限流期间只尝试每个后续条目一次，收到非 429 结果后恢复重试。
-		rateLimited = measurement.failure == speedRateLimitFailure
 		speed := measurement.speed
 		if speed < 0 || math.IsNaN(speed) || math.IsInf(speed, 0) {
 			speed = 0
@@ -205,11 +223,7 @@ func (st *SpeedTester) runWithWait(download func(ip string, port, timeoutSec int
 			st.OnProgress(idx+1, total)
 		}
 		// 测完一个稍作等待，避免服务端限流
-		delay := 300 * time.Millisecond
-		if rateLimited {
-			delay = time.Second
-		}
-		if idx+1 < total && !wait(delay) {
+		if idx+1 < total && !wait(300*time.Millisecond) {
 			break
 		}
 	}
@@ -218,6 +232,18 @@ func (st *SpeedTester) runWithWait(download func(ip string, port, timeoutSec int
 	if st.OnComplete != nil {
 		st.OnComplete(speedResults)
 	}
+}
+
+func retryAfterDelay(value string, now time.Time) (time.Duration, bool) {
+	value = strings.TrimSpace(value)
+	if seconds, err := strconv.ParseUint(value, 10, 64); err == nil {
+		return time.Duration(min(seconds, uint64(math.MaxInt64/int64(time.Second)))) * time.Second, true
+	}
+	when, err := http.ParseTime(value)
+	if err != nil {
+		return 0, false
+	}
+	return max(0, when.Sub(now)), true
 }
 
 func (st *SpeedTester) isStopped() bool {

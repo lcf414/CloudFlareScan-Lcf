@@ -35,15 +35,25 @@ func (a *App) CheckDirectRoute(version int) []DirectRouteCheck {
 }
 
 func (a *App) CheckSpeedTestRoute(regionCodes []string, count int) []DirectRouteCheck {
+	return a.checkSpeedTestRoute(regionCodes, count, nil)
+}
+
+func (a *App) CheckCountrySpeedTestRoute(regionCodes []string, countryLimits map[string]float64) []DirectRouteCheck {
+	return a.checkSpeedTestRoute(regionCodes, 0, countryLimits)
+}
+
+func (a *App) checkSpeedTestRoute(regionCodes []string, count int, countryLimits map[string]float64) []DirectRouteCheck {
 	a.mu.Lock()
 	targets := a.lastScanResults
 	a.mu.Unlock()
-	if len(regionCodes) > 0 {
-		regions := normalizedRegions(regionCodes)
-		if len(regions) == 0 || count < 1 {
-			return []DirectRouteCheck{{State: routeUnknown}}
-		}
-		targets = newSpeedTester(targets, regions, count, 0).targets()
+	regions := normalizedRegions(regionCodes)
+	if len(regionCodes) > 0 && (len(regions) == 0 || (countryLimits == nil && count < 1)) {
+		return []DirectRouteCheck{{State: routeUnknown}}
+	}
+	if len(regions) > 0 || len(countryLimits) > 0 {
+		tester := newSpeedTester(targets, regions, count, 0)
+		tester.countryLatencyLimits = countryLimits
+		targets = tester.targets()
 	}
 	var v4, v6 []netip.Addr
 	for _, target := range targets {
