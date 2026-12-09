@@ -2,6 +2,13 @@
 
 本项目基于小琳解说的 CloudFlareScan V5.0 Go/Wails 桌面版。 [上游项目](https://github.com/xiaolin-007/CloudFlareScan) · [V5.0 发布页](https://github.com/xiaolin-007/CloudFlareScan/releases/tag/V5.0)
 
+> [!WARNING]
+> **优先按扫描延迟选线路，尽量避免批量下载测速。**
+>
+> 一次新加坡（SIN）实测中，前 30 个 IP 与端口组合测得下载速度，第 31 个收到 Cloudflare 公共测速服务的 HTTP 429，未测得速度。触发限流的条数以测速服务当次响应为准。
+>
+> 建议先按扫描延迟筛选和排序。确有需要时，只对少量候选做下载测速。遇到 429 时请暂停，按响应中的 `Retry-After` 等待后再试。[Cloudflare 官方 429 说明](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-429/)
+
 ## 使用方法
 
 1. 在横版首行的「端口」菜单逐项勾选，或点击「全选」。默认勾选 443。点击「IPv4 扫描」或「IPv6 扫描」会检查所有选中的端口。扫描期间下方表格按发现顺序显示已识别地区的结果，扫描结束后按延迟排序。
